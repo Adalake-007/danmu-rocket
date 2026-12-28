@@ -2689,12 +2689,11 @@ c.m = c.m + "\u200A" + icon + fmt;
 });
 }
 if (colorOn) {
-var COLOR_POOL = [16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16744319, 16752762, 16774799, 9498256, 8388564, 8900346, 14204888, 16758465];
+var COLOR_POOL = [16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16765404, 12575743, 16774064];
 out.forEach(function (c) {
 var f = String(c.p || "").split(",");
 if (f.length < 3 || parseInt(f[2], 10) !== 16777215) return;
 var target = COLOR_POOL[Math.floor(Math.random() * COLOR_POOL.length)];
-if (Math.random() < 0.2) target = lerpColorP(16478873, 3389695, ((c.t || 0) % 60) / 60);
 if (target !== 16777215) { f[2] = String(target); c.p = f.join(","); }
 });
 }
