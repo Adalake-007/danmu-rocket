@@ -771,7 +771,7 @@ function createBilibiliSource(net, options) {
           segUrls.push(u);
         }
 
-        var BATCH_SIZE = 8;
+        var BATCH_SIZE = 16;
         var allComments = [];
         var idx = 0;
 
@@ -891,7 +891,7 @@ function createTencentSource(net, options) {
     var index=base && base.segment_index || {}, segments=Object.keys(index).map(function(key){var x=index[key];return {url:'https://dm.video.qq.com/barrage/segment/'+encodeURIComponent(vid)+'/'+x.segment_name};});
     var comments=[];
     var segResults=new Array(segments.length);
-    for(var b=0;b<segments.length;b+=8){var jobs=[];for(var k=b;k<Math.min(b+8,segments.length);k++)(function(idx){jobs.push(net.fetchJson(segments[idx].url,danmuHeaders).then(function(d){segResults[idx]=d;}).catch(function(){segResults[idx]=null;}));})(k);await Promise.all(jobs);}
+    for(var b=0;b<segments.length;b+=16){var jobs=[];for(var k=b;k<Math.min(b+16,segments.length);k++)(function(idx){jobs.push(net.fetchJson(segments[idx].url,danmuHeaders).then(function(d){segResults[idx]=d;}).catch(function(){segResults[idx]=null;}));})(k);await Promise.all(jobs);}
     for(var i=0;i<segments.length;i++){var data=json(segResults[i]), list=data && data.barrage_list || []; for(var j=0;j<list.length;j++){var item=list[j], style={}; if(item.content_style){try{style=JSON.parse(item.content_style);}catch(e){style={};}} var color=16777215; if(style.gradient_colors && style.gradient_colors.length) color=parseInt(String(style.gradient_colors[0]).replace('#',''),16); else if(style.color && style.color!=='ffffff') color=parseInt(String(style.color).replace('#',''),16); if(!Number.isFinite(color)) color=16777215; var mode=style.position===2?5:(style.position===3?4:1), time=(Number(item.time_offset)||0)/1000; comments.push({time:time,p:time+','+mode+','+color+',[qq]',m:String(item.content||'')});}}
     comments.sort(function(a,b){return a.time-b.time;});
     if(comments.length>limit){var sampled=[]; for(var n=0;n<limit;n++) sampled.push(comments[Math.floor(n*comments.length/limit)]); comments=sampled;}
@@ -1040,9 +1040,9 @@ function createYoukuSource(net, options) {
     const maxMat = Math.floor(Number(info.duration)/60);
     async function fetchSegments(tkI) {
       const responses = new Array(maxMat + 1);
-      for (let b = 0; b <= maxMat; b += 8) {
+      for (let b = 0; b <= maxMat; b += 16) {
         const jobs = [];
-        for (let k = b; k <= Math.min(b + 7, maxMat); k++) {
+        for (let k = b; k <= Math.min(b + 15, maxMat); k++) {
           jobs.push((async (mat) => {
             const message = { ctime:Date.now(), ctype:10004, cver:'v1.0', guid:tkI.cna, mat:mat, mcount:1, pid:0, sver:'3.1.0', type:1, vid:vid };
             const encoded = base64(unescape(encodeURIComponent(JSON.stringify(message))));
@@ -1661,7 +1661,7 @@ function createIqiyiSource(net, options) {
       var segmentList = segmentResult.segmentList;
       var contents = [];
       var fulfilled = 0;
-      var batchSize = 8;
+      var batchSize = 16;
       for (var start = 0; start < segmentList.length; start += batchSize) {
         var batch = segmentList.slice(start, start + batchSize);
         var results = await Promise.all(batch.map(function (seg) {
@@ -2014,7 +2014,7 @@ function createMangoSource(net, options) {
       if (!segResult.segmentList.length) return [];
       var segmentList = segResult.segmentList;
       var contents = [];
-      var batchSize = 8;
+      var batchSize = 16;
       var headers = { "Content-Type": "application/json", "User-Agent": MANGO_DANMU_UA };
       for (var start = 0; start < segmentList.length; start += batchSize) {
         var batch = segmentList.slice(start, start + batchSize);
@@ -2596,7 +2596,9 @@ return out;
 
 function httpGetRaw(url, headers, dataType, timeoutSec, policy) {
 return new Promise(function (resolve, reject) {
-var opts = { url: url, headers: headers || {}, timeout: timeoutSec || 15000 };
+var __srTo = timeoutSec || 15000;
+if (__srIsStringArg && dataType === "arraybuffer" && __srTo > 12000) __srTo = 12000;
+var opts = { url: url, headers: headers || {}, timeout: __srTimeout(__srTo) };
 if (policy !== null) { opts.node = policy || "DIRECT"; opts.policy = policy || "DIRECT"; }
 if (dataType) opts["data-type"] = dataType;
 $httpClient.get(opts, function (err, resp, data) {
@@ -2624,7 +2626,7 @@ return { status: r.status, headers: r.headers || {}, text: typeof r.data === "st
 },
 postJson: function (url, bodyObj, headers) {
 return new Promise(function (resolve, reject) {
-var postOpts = { url: url, headers: headers || {}, body: JSON.stringify(bodyObj), timeout: 15000 };
+var postOpts = { url: url, headers: headers || {}, body: JSON.stringify(bodyObj), timeout: __srTimeout(15000) };
 if (policy !== null) { postOpts.node = policy || "DIRECT"; postOpts.policy = policy || "DIRECT"; }
 $httpClient.post(postOpts, function (err, resp, data) {
 if (err) reject(new Error(String(err)));
@@ -2635,7 +2637,7 @@ else { try { resolve(JSON.parse(data)); } catch (e) { reject(new Error("JSON 解
 },
 postForm: function (url, formString, headers) {
 return new Promise(function (resolve, reject) {
-var formOpts = { url: url, headers: headers || {}, body: formString, timeout: 15000 };
+var formOpts = { url: url, headers: headers || {}, body: formString, timeout: __srTimeout(15000) };
 if (policy !== null) { formOpts.node = policy || "DIRECT"; formOpts.policy = policy || "DIRECT"; }
 $httpClient.post(formOpts, function (err, resp, data) {
 if (err) reject(new Error(String(err)));
@@ -2737,7 +2739,7 @@ $persistentStore.write(JSON.stringify(reg), ANIMES_KEY);
 var RELAY = "https://api.danmaku.weeblify.app/ddp/v1?path=";
 function fetchRelay(relayPath, timeoutSec) {
 return new Promise(function (resolve, reject) {
-$httpClient.get({ url: RELAY + relayPath, timeout: timeoutSec || 10000 }, function (err, resp, data) {
+$httpClient.get({ url: RELAY + relayPath, timeout: __srTimeout(timeoutSec || 10000) }, function (err, resp, data) {
 if (err) reject(new Error(String(err)));
 else {
 try { resolve(JSON.parse(data));}
@@ -2771,6 +2773,13 @@ function __srParseArgs(raw) {
     out[k] = v;
   }
   return out;
+}
+var __srIsStringArg = (typeof $argument === "string");
+function __srTimeout(ms) {
+  var v = Number(ms);
+  if (!v || v <= 0) return __srIsStringArg ? 15 : 15000;
+  if (__srIsStringArg && v >= 1000) return Math.max(3, Math.ceil(v / 1000));
+  return v;
 }
 function __srEcho(e) {
   try {
@@ -2907,7 +2916,7 @@ var mediaRefKey = String(args.MediaRefKey || "").trim();
 var MR_CACHE_KEY = "danmu_mediaref_cache_v1";
 function mediaRefPost(path, body, timeoutMs) {
 if (!mediaRefKey) return Promise.resolve(null);
-return new Promise(function (resolve) { var o = { url: "https://api.mediaref.org" + path, headers: { "Content-Type":"application/json", "X-API-Key": mediaRefKey, "User-Agent":"Mozilla/5.0" }, body: JSON.stringify(body), timeout: timeoutMs || 3000 }; $httpClient.post(o, function (e, r, d) { if (e || !r || r.status !== 200) return resolve(null); try { resolve(JSON.parse(typeof d === "string" ? d : String(d || ""))); } catch (_) { resolve(null); } }); });
+return new Promise(function (resolve) { var o = { url: "https://api.mediaref.org" + path, headers: { "Content-Type":"application/json", "X-API-Key": mediaRefKey, "User-Agent":"Mozilla/5.0" }, body: JSON.stringify(body), timeout: __srTimeout(timeoutMs || 3000) }; $httpClient.post(o, function (e, r, d) { if (e || !r || r.status !== 200) return resolve(null); try { resolve(JSON.parse(typeof d === "string" ? d : String(d || ""))); } catch (_) { resolve(null); } }); });
 }
 function mediaRefGetMedia(ref, season) {
 if (!mediaRefKey) return Promise.resolve(null);
@@ -2925,7 +2934,7 @@ return mediaRefSearchRefs(title, year, wantMovie).then(function (r) { return r &
 }
 function redisCall(method, path, body, timeoutMs) {
 return new Promise(function (resolve) {
-var opts = { url: redisBase + path, timeout: timeoutMs, headers: { "Authorization": "Bearer " + redisToken } };
+var opts = { url: redisBase + path, timeout: __srTimeout(timeoutMs), headers: { "Authorization": "Bearer " + redisToken } };
 if (body != null) opts.body = body;
 var cb = function (err, resp, data) {
 if (err || !data) { resolve(null); return; }
@@ -3178,7 +3187,7 @@ var _prev = String($persistentStore.read("danmu_bili_ck_check_v1") || "").split(
 if (_prev[0] === String(_h) && Date.now() - Number(_prev[1] || 0) < 6 * 3600 * 1000) return;
 $persistentStore.write(_h + ":" + Date.now(), "danmu_bili_ck_check_v1");
 } catch (e) {}
-$httpClient.get({ url: "https://api.bilibili.com/x/web-interface/nav", headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Referer": "https://www.bilibili.com/", "Cookie": biliCookie }, timeout: 8000 }, function (err, resp, body) {
+$httpClient.get({ url: "https://api.bilibili.com/x/web-interface/nav", headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Referer": "https://www.bilibili.com/", "Cookie": biliCookie }, timeout: __srTimeout(8000) }, function (err, resp, body) {
 try {
 var d = JSON.parse(body || "{}");
 var login = d && d.data && d.data.isLogin;
@@ -3382,7 +3391,7 @@ $persistentStore.write(JSON.stringify(reg), REMOTE_KEY);
 function fetchServerSearch() {
 return new Promise(function (resolve) {
 if (!serverBase) { resolve(null); return; }
-$httpClient.get({ url: serverBase + rest, timeout: 10000 }, function (err, resp, data) {
+$httpClient.get({ url: serverBase + rest, timeout: __srTimeout(10000) }, function (err, resp, data) {
 if (err || !data) { resolve(null); return; }
 try {
 var body = JSON.parse(data);
@@ -3506,7 +3515,7 @@ var n = 0;
 animes.forEach(function (a) { if (filterEpisodesForParam(a.episodes || [], epParam, a).length) n++; });
 return n;
 }
-Promise.race([platPromise, new Promise(function (r) { setTimeout(function () { r(null); }, 1500); })]).then(function (plat) {
+Promise.race([platPromise, new Promise(function (r) { setTimeout(function () { r(null); }, 800); })]).then(function (plat) {
 platNow = platNow || plat;
 var pix = plat ? KEY_IDX[plat] : -1;
 if (pix === undefined || pix === null) pix = -1;
