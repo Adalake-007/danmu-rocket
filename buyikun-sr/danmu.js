@@ -5643,6 +5643,31 @@ if (reqIsVirtual) relayMatch();
 else { console.log("[本地弹幕] 本地核心匹配未命中，放行回源"); passThrough(); }
 }
 if (pf.preferredPlatform && !hintKey) { if (reqIsVirtual) relayMatch(); else passThrough(); return; }
+var SEARCH_CACHE_KEY = "danmu_search_cache_v1";
+function loadSearchCache() { try { return JSON.parse($persistentStore.read(SEARCH_CACHE_KEY) || "{}"); } catch (e) { return {}; } }
+function getSearchCache(keys) {
+var c = loadSearchCache(); var e = c[title + "|" + keys.join(",")];
+if (e && e.animes && e.animes.length && Date.now() - e.t < 12 * 3600 * 1000) return e.animes;
+return null;
+}
+function setSearchCache(keys, animes) {
+if (!animes || !animes.length) return;
+try {
+var c = loadSearchCache();
+c[title + "|" + keys.join(",")] = { t: Date.now(), animes: animes };
+var ks = Object.keys(c).sort(function (a, b) { return c[a].t - c[b].t; });
+while (ks.length > 20) delete c[ks.shift()];
+$persistentStore.write(JSON.stringify(c), SEARCH_CACHE_KEY);
+} catch (e) {}
+}
+function hasExactMatch(animes) {
+if (!animes || !animes.length) return false;
+var saved = animes.map(function (a) { var t = a.animeTitle; a.animeTitle = a.cleanTitle || String(a.animeTitle || ""); return t; });
+var res = null;
+try { res = matchAniAndEpCore(parsed.season, parsed.episode, parsed.year, animes, title); } catch (e) {}
+animes.forEach(function (a, i) { a.animeTitle = saved[i]; });
+return !!(res && res.anime && String(res.anime.cleanTitle || res.anime.animeTitle || "").trim() === String(title).trim());
+}
 function collectSearches(keys, cb) {
 var res = keys.map(function () { return null; });
 var doneFlags = keys.map(function () { return false; });
@@ -5655,7 +5680,12 @@ res.forEach(function (r) { if (r) out = out.concat(r); });
 cb(out);
 }
 keys.forEach(function (k, ix) {
-Promise.resolve(SEARCHERS[k](title)).then(function (r) { res[ix] = r; doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); }).catch(function () { doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); });
+Promise.resolve(SEARCHERS[k](title)).then(function (r) {
+res[ix] = r; doneFlags[ix] = true;
+if (settled) return;
+if (keys.length > 1 && hasExactMatch(r)) { console.log("[本地弹幕] " + k + " 精确匹配，提前结束多源搜索"); finish(); return; }
+if (doneFlags.every(Boolean)) finish();
+}).catch(function () { doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); });
 });
 setTimeout(function () { if (!settled) { console.log("[本地弹幕] 匹配 10 秒到时，结束本轮搜索"); finish(); } }, 10000);
 }
@@ -5680,7 +5710,19 @@ type: hit.type, typeDescription: hit.typeDescription, shift: 0, imageUrl: hit.im
 cb(true);
 }
 function attemptKeys(keys, next) {
+var cached = getSearchCache(keys);
+if (cached) {
+tryMatchWith(cached, function (ok) {
+if (ok) { console.log("[本地弹幕] 搜索缓存命中: " + title); return; }
 collectSearches(keys, function (animes) {
+setSearchCache(keys, animes);
+tryMatchWith(animes, function (ok2) { if (!ok2) next(); });
+});
+});
+return;
+}
+collectSearches(keys, function (animes) {
+setSearchCache(keys, animes);
 tryMatchWith(animes, function (ok) { if (!ok) next(); });
 });
 }
