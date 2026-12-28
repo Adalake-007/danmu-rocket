@@ -4486,26 +4486,6 @@ var bili = biliMode === "\u5173\u95ed" ? null : createBilibiliSource(makeNet(pol
 var tencent = tencentMode === "\u5173\u95ed" ? null : createTencentSource(makeNet(policyFor(tencentMode)), { limit: danmuLimit});
 var youku = youkuMode === "\u5173\u95ed" ? null : createYoukuSource(makeNet(policyFor(youkuMode)), { limit: danmuLimit, store: danmuStore });
 var iqiyi = iqiyiMode === "\u5173\u95ed" ? null : createIqiyiSource(makeNet(policyFor(iqiyiMode)), { limit: danmuLimit, store: danmuStore });
-var mediaRefKey = String(args.MediaRefKey || "").trim();
-var MR_CACHE_KEY = "danmu_mediaref_cache_v1";
-function mediaRefPost(path, body, timeoutMs) {
-if (!mediaRefKey) return Promise.resolve(null);
-return new Promise(function (resolve) { var o = { url: "https://api.mediaref.org" + path, headers: { "Content-Type":"application/json", "X-API-Key": mediaRefKey, "User-Agent":"Mozilla/5.0" }, body: JSON.stringify(body), timeout: __srTimeout(timeoutMs || 3000) }; $httpClient.post(o, function (e, r, d) { if (e || !r || r.status !== 200) return resolve(null); try { resolve(JSON.parse(typeof d === "string" ? d : String(d || ""))); } catch (_) { resolve(null); } }); });
-}
-function mediaRefGetMedia(ref, season) {
-if (!mediaRefKey) return Promise.resolve(null);
-var ck = JSON.stringify(ref) + "|" + (season === null || season === undefined ? "" : season), c = {}; try { c = JSON.parse($persistentStore.read(MR_CACHE_KEY) || "{}"); } catch (_) {}
-var old = c[ck]; if (old && Date.now() - old.t < 86400000) return Promise.resolve(old.doc);
-var b = { ref: ref, namespaceGroup: "NAMESPACE_GROUP_PLATFORM" }; if (season !== null && season !== undefined) b.season = season;
-return mediaRefPost("/mediaref.v1.MediaService/GetMedia", b, 3000).then(function (res) { var doc = res && (res.document || res); if (!doc || !doc.media) return null; c[ck] = { t: Date.now(), doc: doc }; var ks = Object.keys(c).sort(function(a,b){return c[a].t-c[b].t;}); while(ks.length>100) delete c[ks.shift()]; try{$persistentStore.write(JSON.stringify(c),MR_CACHE_KEY);}catch(_){} return doc; });
-}
-function mediaRefSearchRefs(title, year, wantMovie) {
-var q=String(title||"").replace(/\s*[（(](?:19|20)\d{2}[）)]\s*$/,"").replace(/[. ](?:19|20)\d{2}\s*$/,"").trim();
-return mediaRefPost("/mediaref.v1.BrowseService/Search", {query:q,limit:10}, 2000).then(function (d) { var a=(d&&d.items)||[], typ=wantMovie?"MEDIA_TYPE_MOVIE":"MEDIA_TYPE_TV", x=a.filter(function(i){return String(i.type||i.mediaType||i.media&&i.media.type||"").toUpperCase()===typ||new RegExp(":"+(wantMovie?"movie":"tv")+":","i").test(String(i.key||""));}); if(!x.length)x=a; if(year){var y=x.filter(function(i){return String(i.year||i.releaseYear||i.media&&i.media.snapshot&&i.media.snapshot.year||"")===String(year);});if(y.length)x=y;} var t0=q.replace(/\s/g,"").toLowerCase(); function score(i){var s=0;if(/^tmdb:/.test(String(i.key||"")))s+=2;var t=String(i.title||"").replace(/\s/g,"").toLowerCase();if(t&&t===t0)s+=3;return s;} x.sort(function(a,b){return score(b)-score(a);}); var refs=[], seen={}; for(var i=0;i<x.length&&refs.length<3;i++){var k=String(x[i].key||"").split(":");var ref=null;if(k[0]==="tmdb"&&(k[1]==="tv"||k[1]==="movie"))ref={tmdb:{type:k[1]==="tv"?"MEDIA_TYPE_TV":"MEDIA_TYPE_MOVIE",id:Number(k[2])}};else if(k[0]==="douban")ref={douban:k[1]};else if(k[0]==="bangumi")ref={bangumi:k[1]};if(ref){var sig=JSON.stringify(ref);if(!seen[sig]){seen[sig]=1;refs.push(ref);}}} return refs; });
-}
-function mediaRefSearchRef(title, year, wantMovie) {
-return mediaRefSearchRefs(title, year, wantMovie).then(function (r) { return r && r.length ? r[0] : null; });
-}
 function redisCall(method, path, body, timeoutMs) {
 return new Promise(function (resolve) {
 var opts = { url: redisBase + path, timeout: __srTimeout(timeoutMs), headers: { "Authorization": "Bearer " + redisToken } };
@@ -4528,154 +4508,6 @@ if (!redisOn) return Promise.resolve(false);
 return redisCall("POST", "/set/" + encodeURIComponent(key) + "?EX=" + exSec, value, timeoutMs).then(function (j) {
 return !!(j && j.result === "OK");
 });
-}
-
-
-var tmdbToken = String(args.TmdbToken || "").trim();
-var PLAT_KEY = "danmu_platform_cache_v1";
-var PLAT_POS_TTL = 90 * 86400 * 1000;
-var PLAT_NEG_TTL = 7 * 86400 * 1000;
-function mapPlatName(name) {
-var s = String(name || "");
-if (/tencent|腾讯|wetv/i.test(s)) return "tencent";
-if (/iqiyi|爱奇艺/i.test(s)) return "iqiyi";
-if (/youku|优酷/i.test(s)) return "youku";
-if (/bilibili|哔哩/i.test(s)) return "bilibili";
-return null;
-}
-function mapPlatDomain(u) {
-var s = String(u || "");
-if (/v\.qq\.com|wetv\.vip/i.test(s)) return "tencent";
-if (/iqiyi\.com/i.test(s)) return "iqiyi";
-if (/youku\.com/i.test(s)) return "youku";
-if (/bilibili\.com/i.test(s)) return "bilibili";
-return null;
-}
-function loadPlatCache() { try { return JSON.parse($persistentStore.read(PLAT_KEY) || "{}"); } catch (e) { return {}; } }
-function getPlatLocal(title) {
-var c = loadPlatCache();
-var e = c[title];
-if (!e) return { hit: false, key: null };
-var ttl = e.p ? PLAT_POS_TTL : PLAT_NEG_TTL;
-if (Date.now() - (e.t || 0) > ttl) return { hit: false, key: null };
-return { hit: true, key: e.p || null };
-}
-function setPlatLocal(title, key) {
-var c = loadPlatCache();
-c[title] = { p: key || "", t: Date.now() };
-var ks = Object.keys(c).sort(function (a, b) { return (c[a].t || 0) - (c[b].t || 0); });
-while (ks.length > 100) delete c[ks.shift()];
-try { $persistentStore.write(JSON.stringify(c), PLAT_KEY); } catch (e) {}
-}
-function platFetchJson(url, headers, timeoutMs) {
-return httpGetRaw(url, headers || {}, null, timeoutMs || 6000, null).then(function (r) {
-if (r.status !== 200) return null;
-try { return JSON.parse(typeof r.data === "string" ? r.data : String(r.data || "")); } catch (e) { return null; }
-}).catch(function () { return null; });
-}
-function lookupTVmaze(title) {
-return platFetchJson("https://api.tvmaze.com/search/shows?q=" + encodeURIComponent(title), {}, 6000).then(function (arr) {
-if (!arr || !arr.length) return { strong: null, weak: null };
-var show = null;
-for (var i = 0; i < arr.length; i++) { if (arr[i].show && arr[i].show.name) { show = arr[i].show; break; } }
-if (!show) return { strong: null, weak: null };
-var strong = show.webChannel ? mapPlatName(show.webChannel.name) : null;
-var weak = show.network ? mapPlatName(show.network.name) : null;
-return { strong: strong, weak: weak };
-}).catch(function () { return { strong: null, weak: null }; });
-}
-var tmdbMemo = {};
-function lookupTMDB(title, year) {
-var memoKey = title + "|" + (year || "");
-if (tmdbMemo[memoKey]) return tmdbMemo[memoKey];
-var p = lookupTMDBRaw(title, year);
-tmdbMemo[memoKey] = p;
-return p;
-}
-function lookupTMDBRaw(title, year) {
-if (!tmdbToken) return Promise.resolve({ keys: [], home: null, tmdbId: null, done: true });
-var isJwt = tmdbToken.indexOf(".") > 0;
-var auth = isJwt ? { "Authorization": "Bearer " + tmdbToken } : {};
-var keyq = isJwt ? "" : "&api_key=" + encodeURIComponent(tmdbToken);
-return platFetchJson("https://api.themoviedb.org/3/search/tv?query=" + encodeURIComponent(title) + "&language=zh-CN" + keyq, auth, 6000).then(function (s) {
-var res = (s && s.results) || [];
-if (!res.length) return { keys: [], home: null, tmdbId: null, done: true };
-var pick = res[0];
-if (year) { for (var i = 0; i < res.length; i++) { if (String(res[i].first_air_date || "").indexOf(String(year)) === 0) { pick = res[i]; break; } } }
-var out = { keys: [], home: null, tmdbId: pick.id, done: false };
-out.full = platFetchJson("https://api.themoviedb.org/3/tv/" + pick.id + "?language=zh-CN" + keyq, auth, 6000).then(function (d) {
-if (d) { var set = {}; (d.networks || []).forEach(function (n) { var k = mapPlatName(n.name); if (k) set[k] = 1; }); out.keys = Object.keys(set); out.home = mapPlatDomain(d.homepage); }
-out.done = true;
-return out;
-}).catch(function () { out.done = true; return out; });
-return out;
-}).catch(function () { return { keys: [], home: null, tmdbId: null, done: true }; });
-}
-function lookupBgm(title) {
-var ua = { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15" };
-return platFetchJson("https://api.bgm.tv/search/subject/" + encodeURIComponent(title) + "?type=2&responseGroup=small", ua, 6000).then(function (d) {
-var items = (d && d.list) || [];
-if (!items.length) return null;
-return platFetchJson("https://api.bgm.tv/v0/subjects/" + items[0].id, ua, 6000).then(function (s) {
-if (!s || !s.infobox) return null;
-for (var i = 0; i < s.infobox.length; i++) {
-var kv = s.infobox[i];
-if (kv.key === "播放网站") {
-var v = kv.value;
-var txt = typeof v === "string" ? v : (Array.isArray(v) ? v.map(function (x) { return x.v || ""; }).join(" ") : "");
-return mapPlatName(txt);
-}
-}
-return null;
-});
-}).catch(function () { return null; });
-}
-function liveLookupPlatform(title, year, cb) {
-var st = { tvmaze: null, tmdb: null, bgm: undefined, settled: false, bgmGrace: false };
-function decide() {
-if (st.settled) return;
-var coreDone = st.tvmaze !== null && st.tmdb !== null;
-if (coreDone && st.bgm === undefined && !st.bgmGrace) { st.bgmGrace = true; setTimeout(decide, 500); return; }
-var allDone = coreDone && (st.bgm !== undefined || st.bgmGrace);
-if (st.tvmaze && st.tvmaze.strong) { st.settled = true; console.log("[本地弹幕] 平台识别(TVmaze): " + title + " -> " + st.tvmaze.strong); cb(st.tvmaze.strong, true); return; }
-if (!allDone) return;
-st.settled = true;
-var set = {};
-if (st.tvmaze && st.tvmaze.weak) set[st.tvmaze.weak] = 1;
-if (st.tmdb) (st.tmdb.keys || []).forEach(function (k) { set[k] = 1; });
-if (st.bgm) set[st.bgm] = 1;
-var keys = Object.keys(set);
-var key = null;
-if (keys.length === 1) key = keys[0];
-else if (keys.length > 1 && st.tmdb && st.tmdb.home && set[st.tmdb.home]) key = st.tmdb.home;
-else if (keys.length === 0 && st.tmdb && st.tmdb.home) key = st.tmdb.home;
-console.log("[本地弹幕] 平台识别(综合): " + title + " -> " + (key || "未识别"));
-cb(key, true);
-}
-lookupTVmaze(title).then(function (r) { st.tvmaze = r; decide(); });
-lookupTMDB(title, year).then(function (r) { if (r && r.full) return r.full; return r; }).then(function (r) { st.tmdb = r; decide(); });
-lookupBgm(title).then(function (r) { st.bgm = r; decide(); });
-setTimeout(function () { if (!st.settled) { st.settled = true; console.log("[本地弹幕] 平台识别超时，按未识别处理: " + title); cb(null, false); } }, 1800);
-}
-function resolveAutoPlatform(title, year, cb) {
-var local = getPlatLocal(title);
-if (local.hit) { console.log("[本地弹幕] 平台本地缓存: " + title + " -> " + (local.key || "无")); cb(local.key); return; }
-var afterRedis = function (rkey, rhit) {
-if (rhit) { setPlatLocal(title, rkey); console.log("[本地弹幕] 平台云缓存: " + title + " -> " + (rkey || "无")); cb(rkey); return; }
-liveLookupPlatform(title, year, function (key, completed) {
-if (completed || key) {
-setPlatLocal(title, key);
-if (redisOn) redisSet("loon:p:" + title, key || "none", key ? 7776000 : 604800, 2000);
-}
-cb(key);
-});
-};
-if (redisOn) {
-redisGet("loon:p:" + title, 1500).then(function (raw) {
-if (raw === null || raw === undefined || raw === "") afterRedis(null, false);
-else afterRedis(raw === "none" ? null : raw, true);
-}).catch(function () { afterRedis(null, false); });
-} else afterRedis(null, false);
 }
 
 
@@ -4979,27 +4811,16 @@ doSearchLive(keyword, light, epParam);
 function doSearchLive(keyword, light, epParam) {
 var slots = [null, null, null, null, null];
 var searchDone = false;
-var platNow = null;
-var platPromise = new Promise(function (res) { try { resolveAutoPlatform(keyword, null, function (k) { res(k || null); }); } catch (e) { res(null); } });
-platPromise.then(function (k) { platNow = k; });
 function finishSearch() {
 if (searchDone) return;
 searchDone = true;
-doFinishSearch(platNow);
+doFinishSearch();
 }
-function doFinishSearch(plat) {
+function doFinishSearch() {
 var localB = slots[0], localT = slots[1], localY = slots[2], localQ = slots[3], remote = slots[4];
 var local = null;
 if (localB || localT || localY || localQ) {
 var groups = [["bilibili", localB], ["tencent", localT], ["youku", localY], ["iqiyi", localQ]];
-if (plat) {
-for (var gi = 0; gi < groups.length; gi++) {
-if (groups[gi][0] === plat && groups[gi][1] && groups[gi][1].length) {
-if (gi > 0) { var g0 = groups.splice(gi, 1)[0]; groups.unshift(g0); console.log("[本地弹幕] 搜索列表平台置顶: " + plat); }
-break;
-}
-}
-}
 local = [];
 groups.forEach(function (g) { if (g[1]) local = local.concat(g[1]); });
 }
@@ -5036,9 +4857,7 @@ console.log("[本地弹幕] 本地无结果，放行回源");
 passThrough();
 });
 }
-var KEY_IDX = { bilibili: 0, tencent: 1, youku: 2, iqiyi: 3 };
 var SRC_FN = [biliSearch, tencentSearch, youkuSearch, iqiyiSearch];
-var SRC_ON = [!!bili, !!tencent, !!youku, !!iqiyi];
 function runJobs(idxs, onDone) {
 var pending = idxs.length;
 if (!pending) { onDone(); return; }
@@ -5050,28 +4869,7 @@ if (pending === 0) onDone();
 });
 });
 }
-function platSurvivors(animes) {
-if (!animes || !animes.length) return 0;
-if (!epParam) return animes.length;
-var n = 0;
-animes.forEach(function (a) { if (filterEpisodesForParam(a.episodes || [], epParam, a).length) n++; });
-return n;
-}
-Promise.race([platPromise, new Promise(function (r) { setTimeout(function () { r(null); }, 800); })]).then(function (plat) {
-platNow = platNow || plat;
-var pix = plat ? KEY_IDX[plat] : -1;
-if (pix === undefined || pix === null) pix = -1;
-if (pix >= 0 && SRC_ON[pix]) {
-runJobs([pix, 4], function () {
-if (searchDone) return;
-if (platSurvivors(slots[pix]) > 0) { console.log("[本地弹幕] 平台优先：仅查 " + plat + " 已出结果，跳过其余源"); finishSearch(); return; }
-console.log("[本地弹幕] 平台优先未果，展开其余源");
-runJobs([0, 1, 2, 3].filter(function (ix) { return ix !== pix; }), finishSearch);
-});
-} else {
 runJobs([0, 1, 2, 3, 4], finishSearch);
-}
-});
 setTimeout(function () {
 if (!searchDone && slots.some(function (s) { return s && s.length; })) {
 console.log("[本地弹幕] 搜索达 8 秒上限，先返回已有结果");
@@ -5406,35 +5204,13 @@ attemptKeys(ALL_KEYS.filter(function (k) { return k !== hk; }), matchMiss);
 attemptKeys(ALL_KEYS, matchMiss);
 }
 }
-function mediaRefPlatform(cb) {
-if (!mediaRefKey) return cb(null);
-var done=false; function fin(v){ if(!done){done=true;cb(v);} }
-setTimeout(function(){fin(null);},6000);
-var isMovie = parsed.episode === null || parsed.episode === undefined;
-var refP = tmdbToken ? lookupTMDB(title, parsed.year).then(function(r){return r.tmdbId?[{tmdb:{type:isMovie?"MEDIA_TYPE_MOVIE":"MEDIA_TYPE_TV",id:r.tmdbId}}]:mediaRefSearchRefs(title,parsed.year,isMovie);}) : mediaRefSearchRefs(title,parsed.year,isMovie);
-refP.then(function(refs){
-if(!refs||!refs.length)return fin(null);
-(function tryRef(ix){
-if(ix>=refs.length)return fin(null);
-mediaRefGetMedia(refs[ix],isMovie?null:parsed.season).then(function(doc){
-var keys=[];
-((doc&&doc.associations)||[]).forEach(function(a){ if(a.status==="ASSOCIATION_STATUS_CONFIRMED"&&ALL_KEYS.indexOf(a.namespace)>=0&&keys.indexOf(a.namespace)<0)keys.push(a.namespace); });
-if(keys.length){console.log("[本地弹幕] MediaRef 平台识别: "+title+" -> "+keys.join(","));return fin(keys[0]);}
-tryRef(ix+1);
-}).catch(function(){tryRef(ix+1);});
-})(0);
-}).catch(function(){fin(null);});
-}
 if (hintKey) {
 console.log("[本地弹幕] 匹配平台提示: " + pf.preferredPlatform + " -> 先查 " + hintKey);
 startMatch(hintKey);
 } else {
 tryAnySearchCache(function (cachedOk) {
 if (cachedOk) return;
-mediaRefPlatform(function (mk) {
-if (mk) startMatch(mk);
-else resolveAutoPlatform(title, parsed.year, function (ak) { startMatch(ak); });
-});
+startMatch(null);
 });
 }
 return;
