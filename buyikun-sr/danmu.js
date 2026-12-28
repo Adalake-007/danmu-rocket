@@ -851,7 +851,7 @@ function createTencentSource(net, options) {
     for (var i=0;i<modules.length && !tabs.length;i++) { var md=modules[i].module_datas || []; for (var j=0;j<md.length && !tabs.length;j++) { var raw=md[j].module_params && md[j].module_params.tabs; if(raw) { try { tabs=JSON.parse(raw); } catch(e) { tabs=[]; } } } }
     var eps=[];
     if (!tabs.length) eps=extract(data);
-    else for (var t=0;t<tabs.length;t++) if(tabs[t].page_context) { var page=json(await net.postJson(episodesUrl,payload(cid,tabs[t].page_context),headers)); if(page && page.ret===0) eps=eps.concat(extract(page)); }
+    else { var tabPages=await Promise.all(tabs.filter(function(tb){return tb.page_context;}).map(function(tb){return net.postJson(episodesUrl,payload(cid,tb.page_context),headers).then(function(pg){return json(pg);}).catch(function(){return null;});})); tabPages.forEach(function(page){ if(page && page.ret===0) eps=eps.concat(extract(page)); }); }
     var seen={}; return eps.filter(function(ep){if(seen[ep.episodeId]) return false; seen[ep.episodeId]=true; return true;});
   }
   function getRows(data, keyword) {
@@ -877,7 +877,11 @@ function createTencentSource(net, options) {
       var sites=(info.playSites || []).concat(info.episodeSites || []); if(sites.length && !sites.some(function(s){return s.enName==='qq';})) continue; if(seen[cid]) continue; seen[cid]=true;
       cands.push({cid:cid,title:title,info:info,type:type});
     }
-    var epLists=await Promise.all(cands.map(function(c){return getEpisodes(c.cid).catch(function(){return [];});}));
+    var exactCands=cands.filter(function(c){return c.title===String(keyword).trim();});
+    var fetchCands=exactCands.length?exactCands:cands;
+    var epLists=await Promise.all(fetchCands.map(function(c){return getEpisodes(c.cid).catch(function(){return [];});}));
+    if(exactCands.length && !epLists.some(function(e){return e.length;})){ fetchCands=cands; epLists=await Promise.all(cands.map(function(c){return getEpisodes(c.cid).catch(function(){return [];});})); }
+    cands=fetchCands;
     cands.forEach(function(c,ix){ var episodes=epLists[ix]; if(!episodes.length) return;
       var cover=c.info.coverDoc || {}, tags=(cover.richTags || []).map(function(x){return x && x.text || '';}).concat(cover.tags || []), mediaType=tags.some(function(x){return String(x).indexOf('3D')>=0;})?'3D'+c.type:(tags.some(function(x){return String(x).indexOf('2D')>=0;})?'2D'+c.type:c.type);
       results.push({animeId:'tx'+c.cid,animeTitle:c.title,year:Number(c.info.year)||null,imageUrl:c.info.imgUrl||'',type:mediaType,episodes:episodes.map(function(ep){return {episodeId:c.cid+'|'+ep.episodeId,episodeTitle:ep.episodeTitle};})});
@@ -892,7 +896,7 @@ function createTencentSource(net, options) {
     var comments=[];
     var segResults=new Array(segments.length);
     var fetchSeg=function(idx,attempt){return net.fetchJson(segments[idx].url,danmuHeaders).then(function(d){segResults[idx]=d;}).catch(function(e){if(attempt<4)return new Promise(function(r){setTimeout(r,600*attempt);}).then(function(){return fetchSeg(idx,attempt+1);});segResults[idx]=null;if(typeof console!=='undefined')console.log('[本地弹幕] 腾讯分段抓取失败(已重试4次): '+segments[idx].url+' err='+(e&&e.message?e.message:e));});};
-    for(var b=0;b<segments.length;b+=8){var jobs=[];for(var k=b;k<Math.min(b+8,segments.length);k++)(function(idx){jobs.push(fetchSeg(idx,1));})(k);await Promise.all(jobs);}
+    for(var b=0;b<segments.length;b+=16){var jobs=[];for(var k=b;k<Math.min(b+16,segments.length);k++)(function(idx){jobs.push(fetchSeg(idx,1));})(k);await Promise.all(jobs);}
     for(var i=0;i<segments.length;i++){var data=json(segResults[i]), list=data && data.barrage_list || []; for(var j=0;j<list.length;j++){var item=list[j], style={}; if(item.content_style){try{style=JSON.parse(item.content_style);}catch(e){style={};}} var color=16777215; if(style.gradient_colors && style.gradient_colors.length) color=parseInt(String(style.gradient_colors[0]).replace('#',''),16); else if(style.color && style.color!=='ffffff') color=parseInt(String(style.color).replace('#',''),16); if(!Number.isFinite(color)) color=16777215; var mode=style.position===2?5:(style.position===3?4:1), time=(Number(item.time_offset)||0)/1000; comments.push({time:time,p:time+','+mode+','+color+',[qq]',m:String(item.content||'')});}}
     comments.sort(function(a,b){return a.time-b.time;});
     if(typeof console!=='undefined')console.log('[本地弹幕] 腾讯分段 '+segResults.filter(function(x){return x;}).length+'/'+segments.length+' 段成功, 共 '+comments.length+' 条, 最早 '+(comments.length?comments[0].time:'-')+'s');
