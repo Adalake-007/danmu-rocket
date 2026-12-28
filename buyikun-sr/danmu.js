@@ -3099,6 +3099,7 @@ function iqExtractAnimeTitle(str) { return String(str || "").split("(")[0].trim(
 
 function createIqiyiSource(net, options) {
   var limit = (options && options.limit) || 8000;
+  var store = (options && options.store) || null;
 
   function createSign(params) {
     var keys = Object.keys(params).filter(function (k) { return k !== "sign"; }).sort();
@@ -3184,7 +3185,7 @@ function createIqiyiSource(net, options) {
       var headers = { accept: "*/*", origin: "https://www.iqiyi.com", referer: "https://www.iqiyi.com/", "user-agent": IQIYI_SEARCH_UA };
       var data = null;
       for (var attempt = 0; attempt < 2 && (!data || data.code === "-1"); attempt++) { // 偏离原项目（3 次重试）：本机搜索并行等全部源，风控 -1 重试无益，1 次重试防偶发抖动即可
-        if (attempt > 0) await iqSleep(3000);
+        if (attempt > 0) await iqSleep(800);
         try { data = iqParseJson(await net.fetchText(url, headers)); } catch (e) { data = null; }
       }
       if (!data) return [];
@@ -3285,7 +3286,7 @@ function createIqiyiSource(net, options) {
     var headers = { "User-Agent": IQIYI_SEARCH_UA, Referer: "https://www.iqiyi.com/" };
     var data = null;
     for (var attempt = 0; attempt < 3 && (!data || data.status_code !== 0 || !data.data || !data.data.template); attempt++) {
-      if (attempt > 0) await iqSleep(3000);
+      if (attempt > 0) await iqSleep(800);
       try { data = iqParseJson(await net.fetchText(url, headers)); } catch (e) { data = null; }
     }
     if (!data || data.status_code !== 0 || !data.data || !data.data.template) return null;
@@ -3400,11 +3401,23 @@ function createIqiyiSource(net, options) {
 
   async function getEpisodeDanmuSegments(pageUrl) {
     var tvid = null, originalTvid = null;
+    var idMatch = pageUrl.match(/v_(\w+)/);
+    if (!idMatch) return { type: "qiyi", segmentList: [] };
+    tvid = idMatch[1];
+    originalTvid = tvid;
+    var segCacheKey = "iqiyi_seg_v1:" + tvid;
+    var duration = 0;
+    if (store) {
+      try {
+        var cachedSeg = JSON.parse(store.get(segCacheKey) || "null");
+        if (cachedSeg && cachedSeg.tvid && Number(cachedSeg.duration) > 0) {
+          tvid = String(cachedSeg.tvid);
+          duration = Number(cachedSeg.duration);
+        }
+      } catch (_) {}
+    }
+    if (!duration) {
     try {
-      var idMatch = pageUrl.match(/v_(\w+)/);
-      if (!idMatch) return { type: "qiyi", segmentList: [] };
-      tvid = idMatch[1];
-      originalTvid = tvid;
       var decodeUrl = "https://pcw-api.iq.com/api/decode/" + tvid + "?platformId=3&modeCode=intl&langCode=sg";
       var decRes = iqParseJson(await net.fetchText(decodeUrl, { "Content-Type": "application/json", "User-Agent": IQIYI_DANMU_UA }));
       tvid = String(decRes.data);
@@ -3412,7 +3425,6 @@ function createIqiyiSource(net, options) {
       console.log("[iqiyi] 请求解码信息失败: " + (e && e.message ? e.message : e));
       return { type: "qiyi", segmentList: [] };
     }
-    var duration = 0;
     try {
       var viRes = iqParseJson(await net.fetchText("https://pcw-api.iqiyi.com/video/video/baseinfo/" + tvid, { "Content-Type": "application/json", "User-Agent": IQIYI_DANMU_UA }));
       var videoInfo = viRes.data || {};
@@ -3427,6 +3439,8 @@ function createIqiyiSource(net, options) {
       } catch (e) { /* 忽略，用原 tvid 继续 */ }
     }
     if (!duration) return { type: "qiyi", segmentList: [] };
+    if (store) { try { store.set(segCacheKey, JSON.stringify({ tvid: tvid, duration: duration })); } catch (_) {} }
+    }
     var segmentDuration = 60;
     var page = Math.ceil(duration / segmentDuration);
     var segmentList = [];
@@ -3550,20 +3564,25 @@ function createIqiyiSource(net, options) {
       var segmentList = segmentResult.segmentList;
       var contents = [];
       var fulfilled = 0;
-      var batchSize = 16;
-      for (var start = 0; start < segmentList.length; start += batchSize) {
-        var batch = segmentList.slice(start, start + batchSize);
-        var results = await Promise.all(batch.map(function (seg) {
-          return getEpisodeSegmentDanmu(seg).catch(function () {
+      var segResults = new Array(segmentList.length);
+      var segIdx = 0;
+      async function segWorker() {
+        while (segIdx < segmentList.length) {
+          var myIdx = segIdx++;
+          var seg = segmentList[myIdx];
+          segResults[myIdx] = await getEpisodeSegmentDanmu(seg).catch(function () {
             return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return getEpisodeSegmentDanmu(seg); });
           }).catch(function (e) {
             console.log("[iqiyi] 分片请求失败: " + (e && e.message ? e.message : e) + "（" + seg.segment_start + "-" + seg.segment_end + "s）");
             return [];
           });
-        }));
-        for (var bi = 0; bi < results.length; bi++) {
-          if (results[bi] && results[bi].length) { fulfilled++; contents = contents.concat(results[bi]); }
         }
+      }
+      var segWorkers = [];
+      for (var wi = 0; wi < Math.min(16, segmentList.length); wi++) segWorkers.push(segWorker());
+      await Promise.all(segWorkers);
+      for (var bi = 0; bi < segResults.length; bi++) {
+        if (segResults[bi] && segResults[bi].length) { fulfilled++; contents = contents.concat(segResults[bi]); }
       }
       console.log("[iqiyi] 分段下载完成: " + fulfilled + "/" + segmentList.length);
       var formatted = contents.map(function (item) {
@@ -4466,7 +4485,7 @@ var biliCookie = String(args.BiliCookie || "").trim(); if (!biliCookie) { try { 
 var bili = biliMode === "\u5173\u95ed" ? null : createBilibiliSource(makeNet(policyFor(biliMode)), { limit: danmuLimit, cookie: biliCookie });
 var tencent = tencentMode === "\u5173\u95ed" ? null : createTencentSource(makeNet(policyFor(tencentMode)), { limit: danmuLimit});
 var youku = youkuMode === "\u5173\u95ed" ? null : createYoukuSource(makeNet(policyFor(youkuMode)), { limit: danmuLimit, store: danmuStore });
-var iqiyi = iqiyiMode === "\u5173\u95ed" ? null : createIqiyiSource(makeNet(policyFor(iqiyiMode)), { limit: danmuLimit});
+var iqiyi = iqiyiMode === "\u5173\u95ed" ? null : createIqiyiSource(makeNet(policyFor(iqiyiMode)), { limit: danmuLimit, store: danmuStore });
 var mediaRefKey = String(args.MediaRefKey || "").trim();
 var MR_CACHE_KEY = "danmu_mediaref_cache_v1";
 function mediaRefPost(path, body, timeoutMs) {
@@ -4612,10 +4631,12 @@ return null;
 }).catch(function () { return null; });
 }
 function liveLookupPlatform(title, year, cb) {
-var st = { tvmaze: null, tmdb: null, bgm: undefined, settled: false };
+var st = { tvmaze: null, tmdb: null, bgm: undefined, settled: false, bgmGrace: false };
 function decide() {
 if (st.settled) return;
-var allDone = st.tvmaze !== null && st.tmdb !== null && st.bgm !== undefined;
+var coreDone = st.tvmaze !== null && st.tmdb !== null;
+if (coreDone && st.bgm === undefined && !st.bgmGrace) { st.bgmGrace = true; setTimeout(decide, 500); return; }
+var allDone = coreDone && (st.bgm !== undefined || st.bgmGrace);
 if (st.tvmaze && st.tvmaze.strong) { st.settled = true; console.log("[本地弹幕] 平台识别(TVmaze): " + title + " -> " + st.tvmaze.strong); cb(st.tvmaze.strong, true); return; }
 if (!allDone) return;
 st.settled = true;
@@ -4634,7 +4655,7 @@ cb(key, true);
 lookupTVmaze(title).then(function (r) { st.tvmaze = r; decide(); });
 lookupTMDB(title, year).then(function (r) { if (r && r.full) return r.full; return r; }).then(function (r) { st.tmdb = r; decide(); });
 lookupBgm(title).then(function (r) { st.bgm = r; decide(); });
-setTimeout(function () { if (!st.settled) { st.settled = true; console.log("[本地弹幕] 平台识别超时，按未识别处理: " + title); cb(null, false); } }, 4500);
+setTimeout(function () { if (!st.settled) { st.settled = true; console.log("[本地弹幕] 平台识别超时，按未识别处理: " + title); cb(null, false); } }, 1800);
 }
 function resolveAutoPlatform(title, year, cb) {
 var local = getPlatLocal(title);
@@ -5281,7 +5302,7 @@ var SEARCH_CACHE_KEY = "danmu_search_cache_v1";
 function loadSearchCache() { try { return JSON.parse($persistentStore.read(SEARCH_CACHE_KEY) || "{}"); } catch (e) { return {}; } }
 function getSearchCache(keys) {
 var c = loadSearchCache(); var e = c[title + "|" + keys.join(",")];
-if (e && e.animes && e.animes.length && Date.now() - e.t < 12 * 3600 * 1000) return e.animes;
+if (e && e.animes && e.animes.length && Date.now() - e.t < 7 * 24 * 3600 * 1000) return e.animes;
 return null;
 }
 function setSearchCache(keys, animes) {
@@ -5321,7 +5342,7 @@ if (keys.length > 1 && hasExactMatch(r)) { console.log("[本地弹幕] " + k + "
 if (doneFlags.every(Boolean)) finish();
 }).catch(function () { doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); });
 });
-setTimeout(function () { if (!settled) { console.log("[本地弹幕] 匹配 10 秒到时，结束本轮搜索"); finish(); } }, 10000);
+setTimeout(function () { if (!settled) { console.log("[本地弹幕] 匹配 7 秒到时，结束本轮搜索"); finish(); } }, 7000);
 }
 function tryMatchWith(animes, cb) {
 var cleanAnimes = animes || [];
@@ -5360,6 +5381,21 @@ setSearchCache(keys, animes);
 tryMatchWith(animes, function (ok) { if (!ok) next(); });
 });
 }
+function tryAnySearchCache(cb) {
+var c = loadSearchCache();
+var prefix = title + "|";
+var entries = Object.keys(c).filter(function (k) { return k.indexOf(prefix) === 0; })
+.map(function (k) { return c[k]; })
+.filter(function (e) { return e && e.animes && e.animes.length && Date.now() - e.t < 7 * 24 * 3600 * 1000; })
+.sort(function (a, b) { return b.t - a.t; });
+(function nextEntry(ix) {
+if (ix >= entries.length) { cb(false); return; }
+tryMatchWith(entries[ix].animes, function (ok) {
+if (ok) { console.log("[本地弹幕] 搜索缓存命中(任意源): " + title); cb(true); return; }
+nextEntry(ix + 1);
+});
+})(0);
+}
 function startMatch(hk) {
 if (hk && !SEARCHERS[hk]) hk = null;
 if (hk) {
@@ -5393,9 +5429,12 @@ if (hintKey) {
 console.log("[本地弹幕] 匹配平台提示: " + pf.preferredPlatform + " -> 先查 " + hintKey);
 startMatch(hintKey);
 } else {
+tryAnySearchCache(function (cachedOk) {
+if (cachedOk) return;
 mediaRefPlatform(function (mk) {
 if (mk) startMatch(mk);
 else resolveAutoPlatform(title, parsed.year, function (ak) { startMatch(ak); });
+});
 });
 }
 return;
