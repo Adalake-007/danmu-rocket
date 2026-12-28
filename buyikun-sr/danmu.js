@@ -5004,6 +5004,21 @@ var servedL = processDanmuStyle(localCached);
 doneJSON({ errorCode: 0, success: true, errorMessage: "", count: servedL.length, comments: servedL });
 return;
 }
+var fetchServerCommentsFirst = function () {
+var ctx = loadMatchCtx(numId);
+if (!serverBase || !ctx || !ctx.t) { fetchLocalComments(); return; }
+var pad2 = function (n) { return (n < 10 ? "0" : "") + n; };
+var fn = ctx.t + (ctx.y ? " (" + ctx.y + ")" : "") + (ctx.e !== null && ctx.e !== undefined ? " S" + pad2(ctx.s || 1) + "E" + pad2(ctx.e) : "");
+console.log("[本地弹幕] 混合模式: 香港拉弹幕 " + fn);
+serverPostJson("/api/v2/match", { fileName: fn, matchMode: "hashAndFileName" }).then(function (j) {
+var rid = j && j.isMatched && j.matches && j.matches.length ? j.matches[0].episodeId : null;
+if (!rid) { console.log("[本地弹幕] 混合模式: 香港未匹配"); emptyComments(); return; }
+serverGetJson("/api/v2/comment/" + rid + "?from=0&withRelated=true&chConvert=0").then(function (cj) {
+if (cj && cj.comments && cj.comments.length) { console.log("[本地弹幕] 混合模式: 香港弹幕 " + (cj.count || cj.comments.length) + " 条"); var mapped = mapDanmuComments(cj.comments); setLocalEpCache(commentCacheKey, mapped); doneJSON({ errorCode: 0, success: true, errorMessage: "", count: cj.count || cj.comments.length, comments: processDanmuStyle(mapped) }); }
+else emptyComments();
+});
+});
+};
 if (redisOn) {
 redisGet(commentCacheKey, 1200).then(function (raw) {
 var hit = null;
@@ -5015,9 +5030,9 @@ var servedR = processDanmuStyle(hit);
 doneJSON({ errorCode: 0, success: true, errorMessage: "", count: servedR.length, comments: servedR });
 return;
 }
-fetchLocalComments();
+fetchServerCommentsFirst();
 });
-} else fetchLocalComments();
+} else fetchServerCommentsFirst();
 return;
 }
 // 不是本地 ID：试弹弹play 中转（阶段一通道），失败放行
