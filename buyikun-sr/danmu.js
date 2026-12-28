@@ -978,9 +978,9 @@ function createYoukuSource(net, options) {
     if (!first || !Array.isArray(first.videos)) return [];
     const videos = first.videos.slice();
     const pages = Math.ceil((Number(first.total) || videos.length) / 100);
-    for (let page=2;page<=pages;page++) {
-      const next = parseJson(await net.fetchJson(url(page), { 'User-Agent': SEARCH_UA }));
-      if (next && Array.isArray(next.videos)) videos.push.apply(videos, next.videos);
+    if (pages > 1) {
+      const rest = await Promise.all(Array.from({length: pages-1}, (_, i) => net.fetchJson(url(i+2), { 'User-Agent': SEARCH_UA }).then(t => parseJson(t)).catch(() => null)));
+      rest.forEach(next => { if (next && Array.isArray(next.videos)) videos.push.apply(videos, next.videos); });
     }
     return videos.filter(ep => ep && ep.id != null).map((ep, index) => { let name = ep.displayName || ep.title || ''; name = name.replace(/^(?:\d{2,4}-\d{2}-\d{2}|\d{2}-\d{2})\s*(?=(?:第\d+期))|^(?:\d{2,4}-\d{2}-\d{2}|\d{2}-\d{2})\s*:\s*/, '').trim(); if (/^\d+$/.test(String(ep.seq || ''))) name = name || String(ep.seq); return { id: ep.id, name: name, seq: ep.seq, _index: index }; });
   }
@@ -989,12 +989,20 @@ function createYoukuSource(net, options) {
     const data = parseJson(await net.fetchJson(url, { 'User-Agent': SEARCH_UA, Accept: 'application/json', Referer: 'https://www.youku.com/' }));
     if (!data || !Array.isArray(data.pageComponentList)) return [];
     const results = [];
-    for (const component of data.pageComponentList) {
+    let validComps = data.pageComponentList.filter(component => {
       const common = component && component.commonData;
-      if (!common || !common.titleDTO || (common.isYouku !== 1 && common.hasYouku !== 1)) continue;
+      if (!common || !common.titleDTO || (common.isYouku !== 1 && common.hasYouku !== 1)) return false;
       const title = common.titleDTO.displayName || '';
-      if (['中配版','抢先看','非正片','解读','揭秘','赏析','《'].some(k => title.includes(k)) || common.showId == null) continue;
-      const videos = await fetchEpisodes(String(common.showId));
+      return !(['中配版','抢先看','非正片','解读','揭秘','赏析','《'].some(k => title.includes(k)) || common.showId == null);
+    });
+    const exactComps = validComps.filter(c => (c.commonData.titleDTO.displayName || '').replace(/<[^>]+>/g,'').trim() === String(keyword).trim());
+    if (exactComps.length) validComps = exactComps;
+    const compVideos = await Promise.all(validComps.map(c => fetchEpisodes(String(c.commonData.showId)).catch(() => [])));
+    for (let ci = 0; ci < validComps.length; ci++) {
+      const component = validComps[ci];
+      const common = component.commonData;
+      const title = common.titleDTO.displayName || '';
+      const videos = compVideos[ci];
       const episodes = videos.filter(ep => ep && ep.id != null).map((ep, index) => {
         let name = ep.displayName || ep.title || '';
         name = name.replace(/^(?:\d{2,4}-\d{2}-\d{2}|\d{2}-\d{2})\s*(?=(?:第\d+期))|^(?:\d{2,4}-\d{2}-\d{2}|\d{2}-\d{2})\s*:\s*/, '').trim();
@@ -3190,9 +3198,13 @@ function createIqiyiSource(net, options) {
       }
       // 取分集（与原项目 handleAnimes 一致：每条结果都取分集；无分集的条目丢弃）
       var out = [];
-      for (var ri = 0; ri < Math.min(results.length, 10); ri++) {
-        var anime = results[ri];
-        var eps = await getEpisodes(anime.mediaId);
+      var topResults = results.slice(0, 10);
+      var exactResults = topResults.filter(function (a) { return String(a.title || '').trim() === String(keyword).trim(); });
+      if (exactResults.length) topResults = exactResults;
+      var epsLists = await Promise.all(topResults.map(function (a) { return getEpisodes(a.mediaId).catch(function () { return []; }); }));
+      for (var ri = 0; ri < topResults.length; ri++) {
+        var anime = topResults[ri];
+        var eps = epsLists[ri];
         if (!eps || !eps.length) continue;
         out.push({
           animeId: "iq" + anime.mediaId,
@@ -3536,7 +3548,9 @@ function createIqiyiSource(net, options) {
       for (var start = 0; start < segmentList.length; start += batchSize) {
         var batch = segmentList.slice(start, start + batchSize);
         var results = await Promise.all(batch.map(function (seg) {
-          return getEpisodeSegmentDanmu(seg).catch(function (e) {
+          return getEpisodeSegmentDanmu(seg).catch(function () {
+            return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return getEpisodeSegmentDanmu(seg); });
+          }).catch(function (e) {
             console.log("[iqiyi] 分片请求失败: " + (e && e.message ? e.message : e) + "（" + seg.segment_start + "-" + seg.segment_end + "s）");
             return [];
           });
