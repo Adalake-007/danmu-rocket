@@ -1023,11 +1023,14 @@ function createYoukuSource(net, options) {
   async function getComments(episodeId) {
     const ids = String(episodeId).split('|'); if (ids.length !== 2) throw new Error('Invalid Youku episodeId');
     const vid = ids[1];
-    const info = parseJson(await net.fetchJson('https://openapi.youku.com/v2/videos/show.json?client_id='+CLIENT_ID+'&video_id='+encodeURIComponent(vid)+'&package=com.huawei.hwvplayer.youku&ext=show', { 'Content-Type':'application/json', 'User-Agent':DANMU_UA }));
-    if (!info || !(Number(info.duration)>0)) return [];
+    const infoPromise = net.fetchJson('https://openapi.youku.com/v2/videos/show.json?client_id='+CLIENT_ID+'&video_id='+encodeURIComponent(vid)+'&package=com.huawei.hwvplayer.youku&ext=show', { 'Content-Type':'application/json', 'User-Agent':DANMU_UA }).then(function (t) { return parseJson(t); }).catch(function () { return null; });
     async function fetchTokenInfo() {
       let cna = '';
-      try { const text = await net.fetchText('https://log.mmstat.com/eg.js', { 'Content-Type':'application/json', 'User-Agent':DANMU_UA }); const match = String(text).match(/etag\s*[:=]\s*["']?([^"'\s]+)/i); if(match)cna=match[1]; } catch (_) {}
+      if (store) { try { cna = store.get('youku_cna_v1') || ''; } catch (_) {} }
+      if (!cna) {
+        try { const text = await net.fetchText('https://log.mmstat.com/eg.js', { 'Content-Type':'application/json', 'User-Agent':DANMU_UA }); const match = String(text).match(/etag\s*[:=]\s*["']?([^"'\s]+)/i); if(match)cna=match[1]; } catch (_) {}
+        if (cna && store) { try { store.set('youku_cna_v1', cna); } catch (_) {} }
+      }
       if (!cna) {
         const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
         for (let i = 0; i < 24; i++) cna += chars.charAt(Math.floor(Math.random() * chars.length));
@@ -1050,7 +1053,10 @@ function createYoukuSource(net, options) {
     }
     let tkInfo = null, tokenFromCache = false;
     if (store) { try { const saved = JSON.parse(store.get('youku_token_v1') || 'null'); if (saved && saved.tk && saved.enc && saved.cna && Number(saved.exp) - Date.now() > 120000) { tkInfo = saved; tokenFromCache = true; } } catch (_) {} }
-    if (!tkInfo) tkInfo = await fetchTokenInfo();
+    const tokenPromise = tkInfo ? Promise.resolve(tkInfo) : fetchTokenInfo();
+    const both = await Promise.all([infoPromise, tokenPromise]);
+    const info = both[0]; tkInfo = both[1];
+    if (!info || !(Number(info.duration)>0)) return [];
     const maxMat = Math.floor(Number(info.duration)/60);
     async function fetchSegments(tkI) {
       const responses = new Array(maxMat + 1);
