@@ -3253,7 +3253,15 @@ var saved = animes.map(function (a) { var t = a.animeTitle; a.animeTitle = a.cle
 var res = null;
 try { res = matchAniAndEpCore(parsed.season, parsed.episode, parsed.year, animes, title); } catch (e) {}
 animes.forEach(function (a, i) { a.animeTitle = saved[i]; });
-return !!(res && res.anime && String(res.anime.cleanTitle || res.anime.animeTitle || "").trim() === String(title).trim());
+if (!res || !res.anime) return false;
+var ct = String(res.anime.cleanTitle || res.anime.animeTitle || "").trim();
+if (ct === String(title).trim()) return true;
+var stripSeason = function (s) { return String(s).replace(/\s+/g, "").replace(/第[一二三四五六七八九十\d]+季$/, "").replace(/[Ss]eason\d+$/i, "").replace(/[Ss]\d+$/, ""); };
+if (stripSeason(ct) !== stripSeason(title)) return false;
+var sn = Number(parsed.season);
+if (!sn || sn <= 1) return true;
+var cnNum = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][sn] || "";
+return ct.indexOf("第" + sn + "季") >= 0 || (cnNum && ct.indexOf("第" + cnNum + "季") >= 0) || new RegExp("[Ss]eason" + sn + "$|[Ss]" + sn + "$", "i").test(ct.replace(/\s+/g, ""));
 }
 function collectSearches(keys, cb) {
 var res = keys.map(function () { return null; });
@@ -3266,12 +3274,14 @@ var out = [];
 res.forEach(function (r) { if (r) out = out.concat(r); });
 cb(out);
 }
+var graceArmed = false;
 keys.forEach(function (k, ix) {
 Promise.resolve(SEARCHERS[k](title)).then(function (r) {
 res[ix] = r; doneFlags[ix] = true;
 if (settled) return;
 if (keys.length > 1 && hasExactMatch(r)) { console.log("[本地弹幕] " + k + " 精确匹配，提前结束多源搜索"); finish(); return; }
-if (doneFlags.every(Boolean)) finish();
+if (doneFlags.every(Boolean)) { finish(); return; }
+if (keys.length > 1 && r && r.length && !graceArmed) { graceArmed = true; setTimeout(function () { if (!settled) { console.log("[本地弹幕] 已有源返回结果，宽限 3.5 秒到时结束搜索"); finish(); } }, 3500); }
 }).catch(function () { doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); });
 });
 setTimeout(function () { if (!settled) { console.log("[本地弹幕] 匹配 7 秒到时，结束本轮搜索"); finish(); } }, 7000);
