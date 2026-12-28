@@ -3284,7 +3284,7 @@ res[ix] = r; doneFlags[ix] = true;
 if (settled) return;
 if (keys.length > 1 && hasExactMatch(r)) { console.log("[本地弹幕] " + k + " 精确匹配，提前结束多源搜索"); finish(); return; }
 if (doneFlags.every(Boolean)) { finish(); return; }
-if (keys.length > 1 && r && r.length && !graceArmed) { graceArmed = true; setTimeout(function () { if (!settled) { console.log("[本地弹幕] 已有源返回结果，宽限 3.5 秒到时结束搜索"); finish(); } }, 3500); }
+if (keys.length > 1 && r && r.length && !graceArmed) { graceArmed = true; setTimeout(function () { if (!settled) { console.log("[本地弹幕] 已有源返回结果，宽限 1.2 秒到时结束搜索"); finish(); } }, 1200); }
 }).catch(function () { doneFlags[ix] = true; if (doneFlags.every(Boolean)) finish(); });
 });
 setTimeout(function () { if (!settled) { console.log("[本地弹幕] 匹配 7 秒到时，结束本轮搜索"); finish(); } }, 7000);
