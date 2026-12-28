@@ -3876,7 +3876,7 @@ function resolveCandidateSeason(anime) {
   return 1;
 }
 
-function matchSeason(anime, queryTitle, season, relaxedSubtitle) {
+function matchSeason(anime, queryTitle, season, relaxedSubtitle, episode) {
   // S00 特别篇（上游 v1.22.2 语义）：只接受明确标记为特别篇的候选，且基础剧名须一致
   if (hasSeasonValue(season) && Number(season) === 0) {
     var s00Info = extractSeasonNumberFromAnimeTitle(anime.animeTitle);
@@ -3893,6 +3893,9 @@ function matchSeason(anime, queryTitle, season, relaxedSubtitle) {
     if (normalizedAnimeTitle.startsWith(normalizedQueryTitle)) {
       var afterTitle = normalizedAnimeTitle.substring(normalizedQueryTitle.length).trim();
       if (afterTitle === "" && season === 1) return true;
+      // 长剧绝对集号：Emby 按季拆分（如吞噬星空 S07E256）但源站是单条目全集，
+      // 放宽轮中集号落在候选总集数内即接受，避免季号对不上误杀
+      if (afterTitle === "" && relaxedSubtitle && episode && (Number(anime.episodeCount) || (anime.episodes || []).length) >= Number(episode)) return true;
       var seasonIndex = afterTitle.match(/\d+/);
       if (seasonIndex && seasonIndex[0] === season.toString()) return true;
       var chineseNumber = afterTitle.match(/[一二三四五六七八九十壹贰叁肆伍陆柒捌玖拾]+/);
@@ -4043,7 +4046,7 @@ function matchAniAndEpCore(season, episode, year, animes, title) {
           var tempAnime = {};
           for (var kk in anime) tempAnime[kk] = anime[kk];
           tempAnime.animeTitle = candTitle;
-          if (matchSeason(tempAnime, title, season, pass === 1)) { isMatch = true; break; }
+          if (matchSeason(tempAnime, title, season, pass === 1, episode)) { isMatch = true; break; }
         }
       } else {
         var cleanCand = candTitle.split("(")[0].trim();
