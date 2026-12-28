@@ -2515,7 +2515,9 @@ for (var k in h) { if (String(k).toLowerCase() === "origin") origin = String(h[k
 return allow.indexOf(origin) >= 0 ? origin : "";
 } catch (e) { return ""; }
 }
+var __doneOnce = false;
 function doneJSON(obj) {
+if (__doneOnce) return; __doneOnce = true;
 var headers = { "Content-Type": "application/json; charset=utf-8" };
 var co = corsOrigin();
 if (co) { headers["Access-Control-Allow-Origin"] = co; headers["Vary"] = "Origin"; }
@@ -3365,6 +3367,15 @@ attemptKeys(ALL_KEYS.filter(function (k) { return k !== hk; }), matchMiss);
 } else {
 attemptKeys(ALL_KEYS, matchMiss);
 }
+}
+if (serverBase && reqIsVirtual) {
+serverPostJson("/api/v2/match", body).then(function (j) {
+if (j && j.success && j.isMatched && j.matches && j.matches.length && !__doneOnce) {
+console.log("[本地弹幕] 香港匹配先到: " + (j.matches[0].animeTitle || ""));
+saveRemoteIds(j.matches.map(function (mm) { return { animeId: mm.animeId, episodes: [{ episodeId: mm.episodeId }] }; }), true);
+doneJSON(j);
+}
+});
 }
 if (hintKey) {
 console.log("[本地弹幕] 匹配平台提示: " + pf.preferredPlatform + " -> 先查 " + hintKey);
